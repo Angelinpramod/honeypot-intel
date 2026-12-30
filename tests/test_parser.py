@@ -1,7 +1,10 @@
 import base64
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from intel.parser import parse_event, parse_events
+from intel.parser import normalize_file, parse_event, parse_events
 from storage.event_recorder import create_event, validate_event
 
 
@@ -69,6 +72,29 @@ class EventParserTests(unittest.TestCase):
         self.assertEqual(parsed["schema_version"], 99)
         self.assertIn("unsupported_schema_version", parsed["warnings"])
         self.assertIsNone(parsed["source_ip"])
+
+    def test_normalize_file_writes_separate_output_and_preserves_input(self):
+        # The cleaned copy can be inspected without changing raw forensic evidence.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            raw_path = Path(temp_dir) / "events.json"
+            output_path = Path(temp_dir) / "normalized_events.json"
+            raw_content = '[{"source_ip": "192.0.2.12"}]\n'
+            raw_path.write_text(raw_content, encoding="utf-8")
+
+            events = normalize_file(raw_path, output_path)
+
+            self.assertEqual(raw_path.read_text(encoding="utf-8"), raw_content)
+            self.assertEqual(json.loads(output_path.read_text()), events)
+
+    def test_normalize_file_refuses_to_overwrite_input(self):
+        # A mistaken same-path choice must never replace the original event file.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            raw_path = Path(temp_dir) / "events.json"
+            raw_content = "[]"
+            raw_path.write_text(raw_content, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                normalize_file(raw_path, raw_path)
+            self.assertEqual(raw_path.read_text(encoding="utf-8"), raw_content)
 
 
 if __name__ == "__main__":

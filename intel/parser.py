@@ -198,6 +198,28 @@ def load_events(path):
     return parse_events(raw_events)
 
 
+def write_normalized_events(events, path):
+    """Write parser output separately and refuse to replace the raw source file."""
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as output_file:
+        json.dump(events, output_file, indent=2)
+        output_file.write("\n")
+    return output_path
+
+
+def normalize_file(input_path, output_path):
+    """Parse one raw file and save its normalized records to a different file."""
+    raw_path = Path(input_path).resolve()
+    normalized_path = Path(output_path).resolve()
+    if raw_path == normalized_path:
+        raise ValueError("Input and output paths must be different.")
+
+    events = load_events(raw_path)
+    write_normalized_events(events, normalized_path)
+    return events
+
+
 def summarize_events(events):
     """Return small counts for a quick check without printing captured payloads."""
     versions = Counter(str(event["schema_version"]) for event in events)
@@ -212,9 +234,9 @@ def summarize_events(events):
 
 
 def main():
-    # A summary lets you verify parsing without dumping raw attacker payloads.
+    # Keep normalized output separate so the raw event file remains untouched.
     argument_parser = argparse.ArgumentParser(
-        description="Normalize and summarize stored honeypot events."
+        description="Normalize stored honeypot events into a separate JSON file."
     )
     argument_parser.add_argument(
         "events_file",
@@ -222,8 +244,15 @@ def main():
         default="storage/events.json",
         help="Path to the JSON event list (default: storage/events.json).",
     )
+    argument_parser.add_argument(
+        "--output",
+        default="storage/normalized_events.json",
+        help="Path for normalized output (default: storage/normalized_events.json).",
+    )
     args = argument_parser.parse_args()
-    print(json.dumps(summarize_events(load_events(args.events_file)), indent=2))
+    events = normalize_file(args.events_file, args.output)
+    print(json.dumps(summarize_events(events), indent=2))
+    print(f"Normalized events written to {Path(args.output)}")
 
 
 if __name__ == "__main__":
