@@ -14,6 +14,7 @@ EVENTS_FILE = os.path.join(os.path.dirname(__file__), "events.json")
 
 def create_event(addr, destination_port, event_type, **extra):
     event = {
+        "schema_version": 1,
         "event_id": str(uuid.uuid4()),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "source_ip": addr[0],
@@ -29,7 +30,7 @@ def create_event(addr, destination_port, event_type, **extra):
 
 def validate_event(event):
     required = {
-        "event_id", "source_ip", "source_port",
+        "schema_version", "event_id", "source_ip", "source_port",
         "destination_port", "protocol", "event_type",
         "timestamp", "byte_count", "payload_base64",
         "capture_stop_reason", "payload_truncated"
@@ -38,6 +39,21 @@ def validate_event(event):
     if not required.issubset(event):
         return False
 
+    if type(event["schema_version"]) is not int or event["schema_version"] != 1:
+        return False
+
+    if not isinstance(event["event_id"], str) or not event["event_id"]:
+        return False
+
+    if not isinstance(event["timestamp"], str):
+        return False
+    try:
+        datetime.fromisoformat(event["timestamp"])
+    except ValueError:
+        return False
+
+    if not isinstance(event["source_ip"], str):
+        return False
     try:
         ipaddress.ip_address(event["source_ip"])
     except ValueError:
