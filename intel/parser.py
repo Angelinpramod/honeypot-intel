@@ -2,7 +2,7 @@ import argparse
 import base64
 import binascii
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 import ipaddress
 import json
 from pathlib import Path
@@ -233,6 +233,82 @@ def summarize_events(events):
     }
 
 
+def group_events_by_source_ip(events):
+    """Count events by canonical IP and return public IPs for later enrichment."""
+    groups = {}
+    events_without_valid_ip = 0
+
+    for event in events:
+        raw_ip = event.get("source_ip")
+        try:
+            address = ipaddress.ip_address(raw_ip)
+        except (ValueError, TypeError):
+            events_without_valid_ip += 1
+            continue
+
+        # Equivalent IP spellings share one group, just like normalized filing labels.
+        source_ip = address.compressed
+        group = groups.setdefault(
+            source_ip,
+            {
+                "source_ip": source_ip,
+                "total_hits": 0,
+                "scan_only_hits": 0,
+                "payload_received_hits": 0,
+                "other_event_hits": 0,
+                "first_seen": None,
+                "last_seen": None,
+                "is_publicly_routable": address.is_global,
+                "_timestamp_values": [],
+            },
+        )
+        group["total_hits"] += 1
+
+        event_type = event.get("event_type")
+        if event_type == "scan_only":
+            group["scan_only_hits"] += 1
+        elif event_type == "payload_received":
+            group["payload_received_hits"] += 1
+        else:
+            # Unknown and legacy labels stay separate from confirmed scan-only hits.
+            group["other_event_hits"] += 1
+
+        timestamp = event.get("timestamp")
+        if _valid_timestamp(timestamp):
+            parsed_timestamp = datetime.fromisoformat(timestamp)
+            if parsed_timestamp.tzinfo is not None:
+                # Convert to UTC so timestamps with different offsets compare correctly.
+                group["_timestamp_values"].append(
+                    parsed_timestamp.astimezone(timezone.utc)
+                )
+
+    # Keep output stable and remove temporary timestamp comparison values.
+    result = []
+    for source_ip in sorted(
+        groups,
+        key=lambda value: (
+            ipaddress.ip_address(value).version,
+            int(ipaddress.ip_address(value)),
+        ),
+    ):
+        group = groups[source_ip]
+        timestamps = group.pop("_timestamp_values")
+        if timestamps:
+            group["first_seen"] = min(timestamps).isoformat()
+            group["last_seen"] = max(timestamps).isoformat()
+        result.append(group)
+
+    return {
+        "groups": result,
+        "unique_public_ips": [
+            group["source_ip"]
+            for group in result
+            if group["is_publicly_routable"]
+        ],
+        "events_without_valid_ip": events_without_valid_ip,
+    }
+
+
 def main():
     # Keep normalized output separate so the raw event file remains untouched.
     argument_parser = argparse.ArgumentParser(
@@ -249,9 +325,17 @@ def main():
         default="storage/normalized_events.json",
         help="Path for normalized output (default: storage/normalized_events.json).",
     )
+    argument_parser.add_argument(
+        "--group-by-source-ip",
+        action="store_true",
+        help="Include per-IP counts and a deduplicated public-IP list.",
+    )
     args = argument_parser.parse_args()
     events = normalize_file(args.events_file, args.output)
-    print(json.dumps(summarize_events(events), indent=2))
+    summary = summarize_events(events)
+    if args.group_by_source_ip:
+        summary["source_ip_grouping"] = group_events_by_source_ip(events)
+    print(json.dumps(summary, indent=2))
     print(f"Normalized events written to {Path(args.output)}")
 
 

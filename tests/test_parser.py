@@ -4,7 +4,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from intel.parser import normalize_file, parse_event, parse_events
+from intel.parser import (
+    group_events_by_source_ip,
+    normalize_file,
+    parse_event,
+    parse_events,
+)
 from storage.event_recorder import create_event, validate_event
 
 
@@ -95,6 +100,56 @@ class EventParserTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 normalize_file(raw_path, raw_path)
             self.assertEqual(raw_path.read_text(encoding="utf-8"), raw_content)
+
+    def test_group_events_canonicalizes_ip_and_counts_event_types(self):
+        # Old event names remain "other"; only explicit Phase 1 tags get their own counts.
+        events = [
+            {
+                "source_ip": "2001:4860:4860:0000:0000:0000:0000:8888",
+                "event_type": "scan_only",
+                "timestamp": "2026-01-02T10:00:00+02:00",
+            },
+            {
+                "source_ip": "2001:4860:4860::8888",
+                "event_type": "payload_received",
+                "timestamp": "2026-01-02T09:30:00+00:00",
+            },
+            {
+                "source_ip": "2001:4860:4860::8888",
+                "event_type": "connection_accepted",
+                "timestamp": None,
+            },
+            {"source_ip": "192.0.2.1", "event_type": "connection_accepted"},
+            {"source_ip": None, "event_type": "scan_only"},
+        ]
+
+        result = group_events_by_source_ip(events)
+
+        self.assertEqual(len(result["groups"]), 2)
+        groups_by_ip = {
+            group["source_ip"]: group for group in result["groups"]
+        }
+        public_group = groups_by_ip["2001:4860:4860::8888"]
+        private_group = groups_by_ip["192.0.2.1"]
+        self.assertEqual(public_group["source_ip"], "2001:4860:4860::8888")
+        self.assertEqual(public_group["total_hits"], 3)
+        self.assertEqual(public_group["scan_only_hits"], 1)
+        self.assertEqual(public_group["payload_received_hits"], 1)
+        self.assertEqual(public_group["other_event_hits"], 1)
+        self.assertTrue(public_group["is_publicly_routable"])
+        self.assertEqual(
+            public_group["first_seen"],
+            "2026-01-02T08:00:00+00:00",
+        )
+        self.assertEqual(
+            public_group["last_seen"],
+            "2026-01-02T09:30:00+00:00",
+        )
+        self.assertEqual(private_group["first_seen"], None)
+        self.assertEqual(private_group["last_seen"], None)
+        self.assertFalse(private_group["is_publicly_routable"])
+        self.assertEqual(result["unique_public_ips"], ["2001:4860:4860::8888"])
+        self.assertEqual(result["events_without_valid_ip"], 1)
 
 
 if __name__ == "__main__":
