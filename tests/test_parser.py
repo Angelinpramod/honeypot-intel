@@ -151,6 +151,45 @@ class EventParserTests(unittest.TestCase):
         self.assertEqual(result["unique_public_ips"], ["2001:4860:4860::8888"])
         self.assertEqual(result["events_without_valid_ip"], 1)
 
+    def test_group_events_excludes_non_public_address_ranges(self):
+        # The enrichment list must not include local, reserved, test, or multicast IPs.
+        non_public_ips = [
+            "127.0.0.1",
+            "169.254.1.1",
+            "192.0.2.1",
+            "224.0.0.1",
+            "240.0.0.1",
+            "::1",
+            "fe80::1",
+            "2001:db8::1",
+            "ff02::1",
+        ]
+        events = [
+            {"source_ip": address, "event_type": "connection_accepted"}
+            for address in non_public_ips
+        ]
+        events.append(
+            {
+                "source_ip": "2606:4700:4700::1111",
+                "event_type": "payload_received",
+            }
+        )
+
+        result = group_events_by_source_ip(events)
+        group_flags = {
+            group["source_ip"]: group["is_publicly_routable"]
+            for group in result["groups"]
+        }
+
+        self.assertTrue(group_flags["2606:4700:4700::1111"])
+        for address in non_public_ips:
+            self.assertFalse(group_flags[address])
+            self.assertNotIn(address, result["unique_public_ips"])
+        self.assertEqual(
+            result["unique_public_ips"],
+            ["2606:4700:4700::1111"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

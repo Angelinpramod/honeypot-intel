@@ -27,6 +27,11 @@ def _valid_timestamp(value):
     return True
 
 
+def _is_publicly_routable(address):
+    # Python marks multicast as global in some ranges, but it is not a public host.
+    return address.is_global and not address.is_multicast
+
+
 def parse_event(raw_event):
     """Normalize one raw event while keeping its original contents unchanged."""
     warnings = []
@@ -258,7 +263,7 @@ def group_events_by_source_ip(events):
                 "other_event_hits": 0,
                 "first_seen": None,
                 "last_seen": None,
-                "is_publicly_routable": address.is_global,
+                "is_publicly_routable": _is_publicly_routable(address),
                 "_timestamp_values": [],
             },
         )
